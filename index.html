@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="fr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src blob: data:">
+<title>Tri Photo</title>
+<style>
+body{max-width:920px;margin:5vh auto;padding:0 20px;font:17px/1.5 system-ui;color:#183346;background:#f4f7f8}
+h1{letter-spacing:-.04em;margin-bottom:0}
+button,input::file-selector-button{background:#086961;color:white;border:0;border-radius:6px;padding:12px 16px;font:bold 15px system-ui;cursor:pointer;margin:4px}
+button:disabled{opacity:.5;cursor:default}
+article{background:white;margin:10px 0;padding:12px;display:flex;align-items:center;gap:20px;overflow-wrap:anywhere}
+img{width:120px;height:96px;object-fit:contain;background:#eef2f4}
+small{display:block;color:#486075}
+</style>
+<h1>Tri Photo</h1>
+<p>Classe les photos selon leur teinte dominante. Les fonds peu colorés sont ignorés. Aucune identification d’espèce.</p>
+<details><summary>Personnaliser les noms des catégories</summary><p id="names"></p></details>
+<button id="demo">Essayer sur 4 exemples</button>
+<input type="file" id="photos" aria-label="Photos à trier" multiple accept="image/png,image/jpeg,image/webp">
+<button id="save" disabled>Exporter en CSV</button>
+<small>JPG, PNG ou WebP · Traitement local · Les originaux restent intacts.</small>
+<p role="status" id="info"></p>
+<section id="results"></section>
+<script>
+"use strict";
+function csv(value){
+  let s=String(value);
+  if(/^\s*[=+@-]/.test(s)) s="'"+s;
+  return '"'+s.replaceAll('"','""')+'"';
+}
+const hues=["Rouge","Orange","Jaune","Vert","Turquoise","Bleu","Violet","Rose"];
+function analyze(pixels){
+  const counts=hues.map(()=>0);
+  let total=0;
+  for(let i=0;i<pixels.length;i+=4){
+    const r=pixels[i],g=pixels[i+1],b=pixels[i+2];
+    const max=Math.max(r,g,b),d=max-Math.min(r,g,b);
+    if(pixels[i+3]<128 || max<40 || d<20 || d/max<0.18) continue;
+    const h=(360+60*(max===r?(g-b)/d:max===g?2+(b-r)/d:4+(r-g)/d))%360;
+    const k=h<15||h>=345?0:h<45?1:h<75?2:h<165?3:h<195?4:h<255?5:h<290?6:7;
+    counts[k]++;total++;
+  }
+  const ranked=counts.map((n,k)=>({k,n})).filter(x=>x.n).sort((a,b)=>b.n-a.n);
+  if(total<Math.max(10,pixels.length/400)) return {key:-1,detail:"Trop peu de couleur"};
+  const detail=ranked.slice(0,3).map(x=>hues[x.k]+" "+Math.round(100*x.n/total)+" %").join(" · ");
+  return {key:ranked[0].n/total>=0.65?ranked[0].k:-1,detail};
+}
+const el=id=>document.getElementById(id);
+let rows=[];
+const labels=hues.map((name,i)=>{
+  const label=document.createElement("label"),input=document.createElement("input");
+  label.textContent=name+" "; input.placeholder=name; input.maxLength=60;
+  input.oninput=render; label.append(input); el("names").append(label,document.createElement("br"));
+  return input;
+});
+function category(k){return k<0?"À vérifier":labels[k].value.trim()||hues[k]}
+function render(){
+  const target=el("results");target.replaceChildren();
+  rows.sort((a,b)=>a.key-b.key||a.name.localeCompare(b.name));
+  for(const row of rows){
+    const card=document.createElement("article"),text=document.createElement("div");
+    if(row.thumb){const img=new Image();img.src=row.thumb;img.alt="";card.append(img)}
+    const heading=document.createElement("strong"),sub=document.createElement("small");
+    heading.textContent=category(row.key); sub.textContent=row.detail;
+    text.append(heading,sub,document.createTextNode(row.name));card.append(text);target.append(card);
+  }
+  el("info").textContent=rows.length+" photo(s) · "+rows.filter(r=>r.key<0).length+" à vérifier";
+  el("save").disabled=!rows.length;
+}
+async function run(files){
+  if(!files.length)return;
+  rows=[];el("results").replaceChildren();
+  el("photos").disabled=el("demo").disabled=el("save").disabled=el("names").parentElement.inert=true;
+  for(const file of files){
+    el("info").textContent="Analyse "+(rows.length+1)+" / "+files.length;
+    let bitmap;
+    try{
+      bitmap=await createImageBitmap(file);
+      const c=document.createElement("canvas"),scale=Math.min(1,640/Math.max(bitmap.width,bitmap.height));
+      c.width=Math.max(1,Math.round(bitmap.width*scale)); c.height=Math.max(1,Math.round(bitmap.height*scale));
+      const ctx=c.getContext("2d");ctx.drawImage(bitmap,0,0,c.width,c.height);
+      rows.push({name:file.name,thumb:c.toDataURL("image/webp",0.7),...analyze(ctx.getImageData(0,0,c.width,c.height).data)});
+    }catch{rows.push({name:file.name,key:-1,detail:"Fichier illisible"})}
+    finally{bitmap?.close()}
+  }
+  el("photos").disabled=el("demo").disabled=el("names").parentElement.inert=false;
+  el("photos").value="";render();
+}
+el("photos").onchange=e=>run([...e.target.files]);
+el("demo").onclick=async()=>{
+  const files=[];
+  for(const [name,left,right] of [["violet","blueviolet","blueviolet"],["rose","deeppink","deeppink"],["bicolore","blueviolet","deeppink"],["gris","gray","gray"]]){
+    const c=document.createElement("canvas"),ctx=c.getContext("2d");
+    ctx.fillStyle="white";ctx.fillRect(0,0,300,150);
+    ctx.fillStyle=left;ctx.fillRect(65,40,70,70);ctx.fillStyle=right;ctx.fillRect(165,40,70,70);
+    files.push(new File([await new Promise(resolve=>c.toBlob(resolve))],"exemple-"+name+".png",{type:"image/png"}));
+  }
+  run(files);
+};
+el("save").onclick=()=>{
+  const data=[["Photo","Catégorie","Teinte","Détail"],...rows.map(r=>[r.name,category(r.key),hues[r.key]||"",r.detail])];
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(new Blob(["\uFEFF"+data.map(r=>r.map(csv).join(";")).join("\r\n")],{type:"text/csv;charset=utf-8"}));
+  a.download="tri-couleurs.csv";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+};
+</script>
+</html>

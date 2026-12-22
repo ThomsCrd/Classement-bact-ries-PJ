@@ -1,0 +1,14 @@
+const assert=require("node:assert/strict");
+const script=require("node:fs").readFileSync("index.html","utf8").split("<script>")[1].split("</script>")[0];
+new Function(script);
+const {analyze,csv}=new Function(script.split("const el=")[0]+";return {analyze,csv}")();
+const block=(rgb,n=100)=>Array(n).fill([...rgb,255]).flat();
+[[255,0,0],[255,120,0],[255,255,0],[0,255,0],[0,255,255],[0,0,255],[138,43,226],[255,20,147]].forEach((rgb,i)=>assert.equal(analyze(block(rgb)).key,i));
+const gray=block([128,128,128]),pink=block([255,20,147]),purple=block([138,43,226]);
+assert.equal(analyze(gray).key,-1);
+assert.equal(analyze([...pink,...purple]).key,-1);
+assert.equal(analyze([...gray,...purple]).key,6);
+assert.equal(analyze([...gray,...pink.slice(0,4)]).key,-1);
+assert.equal(csv('a;"b'),'"a;""b"');
+assert.ok(csv('=2+3').includes("'="));
+console.log("14 checks OK");
